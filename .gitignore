@@ -1,0 +1,9 @@
+# Build artifacts
+*.o
+*.d
+/fd
+/filedeck
+
+
+# Local editor and tool data
+.claude/
