@@ -27,8 +27,9 @@ make clean  # バイナリ削除
 | 画面ユーティリティ | `visible_rows` / `frame_rows` / `preview_active` / `list_width` / `now_ms` / `mvaddstr_clip` / `path_for_display` / `draw_box` / `set_status` / `set_error` / `run_command` / `run_with_arg` / `run_tool` |
 | マウス | `set_mouse` / `wheel_dir` / `is_left_click` / `is_right_click` / `is_double_click` |
 | キー入力と確認 | `read_key` / `choose` / `confirm` |
-| 入力フォーム | `input_string` |
+| 入力フォーム | `draw_input` / `edit_input` / `input_string` |
 | ブックマーク | `ensure_data_dir` / `load_bookmarks` / `save_bookmarks` |
+| コマンドの履歴 | `load_history` / `add_history` |
 | マーク | `entry_path` / `mark_index` / `is_marked` / `set_mark` / `prune_marks` / `target_paths` / `short_path` |
 | ディレクトリ読み込み | `is_parent` / `same_time` / `compare_entries` / `clamp_list` / `clamp_view` / `wheel_move` / `load_entries` / `set_current_dir` / `change_dir` / `selected` / `selected_escaped` / `select_name` / `reload_select` / `reload_entries` / `move_cursor` / `jump_cursor` / `go_parent` / `set_filter` / `set_sort` / `sync_cwd` / `dir_changed` |
 | 表示フォーマット | `format_size` / `format_mode` / `format_time` |
@@ -37,7 +38,7 @@ make clean  # バイナリ削除
 | プレビュー | `sanitize_line` / `preview_add` / `preview_message` / `preview_dir` / `preview_file` / `update_preview` / `draw_preview` |
 | メイン描画 | `position_text` / `draw_key_hints` / `draw_name` / `entry_details` / `draw_list_pane` / `draw_statusline` / `draw_screen` / `draw_ui` |
 | メニュー | `menu_popup` |
-| 各コマンド | `open_with` / `expand_placeholders` / `run_shell` / `run_user_command` / `rename_to` / `rename_selected` / `create_entry` / ファイル操作（`progress_begin` / `draw_progress` / `progress_tick` / `scan_tree` / `remove_tree` / `copy_file` / `copy_tree`）/ `delete_selected` / `toggle_mark` / `mark_all` / `clear_marks` / `clip_set` / `copy_name` / `describe_for_conflict` / `paste_clipboard` / `add_bookmark_as` / `add_bookmark` / `open_selected` / `adjust_auto_interval` / `go_home` / `reload_command` / `auto_reload_tick` / `toggle_auto_reload` / `toggle_hidden` / `toggle_preview` / `toggle_mouse` / `handle_mouse` / `search_mode` / `goto_menu` / `is_cmd` / `execute_command` / `command_mode` |
+| 各コマンド | `open_with` / `expand_placeholders` / `run_shell` / `input_command` / `run_user_command` / `rename_to` / `rename_selected` / `create_entry` / ファイル操作（`progress_begin` / `draw_progress` / `progress_tick` / `scan_tree` / `remove_tree` / `copy_file` / `copy_tree`）/ `delete_selected` / `toggle_mark` / `mark_all` / `clear_marks` / `clip_set` / `copy_name` / `describe_for_conflict` / `paste_clipboard` / `add_bookmark_as` / `add_bookmark` / `open_selected` / `adjust_auto_interval` / `go_home` / `reload_command` / `auto_reload_tick` / `toggle_auto_reload` / `toggle_hidden` / `toggle_preview` / `toggle_mouse` / `handle_mouse` / `search_mode` / `goto_menu` / `is_cmd` / `execute_command` / `command_mode` |
 | 起動・終了 | `load_last_dir` / `save_last_dir` / `init_start_dir` / `main` |
 
 `main()` のループは「キーを読む →（数字なら回数として溜める）→ `switch` で対応する関数を1つ呼ぶ → `draw_ui()`」だけ。
@@ -249,7 +250,8 @@ IME が ON のままでも `ｊ` `ｙ` `ｑ` などが効く（メニューの `
 
 ### 入力フォーム
 
-`input_string()` がコマンド行（最下行）に自前の行入力ループを持つ。`:`・`!`・名前変更・ブックマーク名で使う。
+`input_string()` がコマンド行（最下行）に自前の行入力ループを持つ。`:`・名前変更・ブックマーク名で使う。
+履歴の一覧が出る `!` は `input_command()`（描画と 1 キーの反映 `draw_input`・`edit_input` は共通）。
 毎ループで行全体を消して描き直す方式なので、全角文字が混ざっても表示が崩れない。ESC で `false`（キャンセル）、
 Enter で `true`（確定）を返す。呼び出し側は必ず戻り値で分岐すること。右端に `Enter:確定 ESC:取消` を薄く出す
 （入力が伸びたら消す）。打つたびに絞り込むファジー検索は `input_string()` ではなく `search_mode()`。
@@ -267,6 +269,7 @@ Enter で `true`（確定）を返す。呼び出し側は必ず戻り値で分�
 `~/.local/share/filedeck/` 配下（`ensure_data_dir()` が `mkdir -p` 相当で作成。前の名前の
 `~/.local/share/file-dir-manager/` があれば、起動時に `take_over_old_data()` が丸ごと移す）:
 
+- `.fd_history` — `!`・`:sh` で実行したコマンド（1 行に 1 つ、古い順、100 個まで）。使う直前に毎回読み直す
 - `.fd_bookmarks` — タブ区切り `名前\tパス`。`load_bookmarks` は行単位で読み、
   壊れた行（タブ無し・長すぎ）は捨てる。
 - `.fd_lastdir` — 終了時に書き込み、`fd !` 起動時に読み込む。

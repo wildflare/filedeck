@@ -70,7 +70,7 @@ fd '!'      # the folder where you last quit
 | `r` / `d` | Rename / delete (asks first; folders are deleted with their contents) |
 | `e` | Edit with `mi` ([miniedit](https://github.com/wildflare/miniedit)) |
 | `y` | Copy the full path to the clipboard (OSC 52; works over SSH if your terminal supports it) |
-| `!` | Run a shell command. `%f` becomes the selected or marked file names, safely quoted |
+| `!` | Run a shell command. `%f` becomes the selected or marked file names, safely quoted. Commands you ran before are listed; pick one with `↑` / `↓`, or type to filter. The last 100 are kept (start with a space to leave one out) |
 
 The marked items are used if there are any, otherwise the selected one. If a name already exists when you paste, filedeck
 shows the size and date of both files and asks: overwrite, skip, or cancel. Long copies show their progress, and `ESC` stops them.

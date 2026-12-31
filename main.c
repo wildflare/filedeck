@@ -23,6 +23,8 @@
 #define MAX_FILENAME  256
 #define MAX_PATH      1024
 #define MAX_BOOKMARKS 64
+#define MAX_HISTORY 100       /* ! で実行したコマンドを覚える数 */
+#define HISTORY_ROWS 8        /* ! を押したときに見せる数 */
 /* マークできる数（フォルダをまたいで絶対パスで覚える） */
 #define MAX_MARKS     512
 #define MAX_CMD       2048
@@ -66,6 +68,7 @@
 #define DATA_DIR      ".local/share/filedeck"
 #define OLD_DATA_DIR  ".local/share/file-dir-manager"   /* 2026-12-25 に filedeck と名付けるまでの場所 */
 #define BOOKMARK_FILE DATA_DIR "/.fd_bookmarks"
+#define HISTORY_FILE  DATA_DIR "/.fd_history"
 #define LASTDIR_FILE  DATA_DIR "/.fd_lastdir"
 /* 連携するツール。PATH から探す（どの機械でも同じコードで動くように。Pi 5 は ~/.local/bin にリンク、
    Monocs は /root/apps の mi） */
@@ -591,51 +594,56 @@ static bool confirm(void (*backdrop)(void), const char *fmt, ...) {
 
 /* ---- 入力フォーム ------------------------------------------------------ */
 
-/* コマンド行（最下行）での行入力。ESC で false（キャンセル）、Enter で true（確定）を返す。
-   打つたびに絞り込むファジー検索は search_mode() が自前のループで行う */
-static bool input_string(const char *prompt, char *buf, int max_len, const char *default_val) {
-    const char *hint = " Enter:確定 ESC:取消 ";
+/* コマンド行（最下行）に入力中の文字列を描き、カーソルを末尾に置く */
+static void draw_input(const char *prompt, const char *buf, const char *hint) {
     int hint_w = str_cols(hint);
-    int i = 0;
-    buf[0] = '\0';
-    if (default_val) {
-        snprintf(buf, max_len, "%s", default_val);
-        i = (int)strlen(buf);
+    /* 毎回行全体を描き直す（部分消去より単純で、全角文字でもずれない） */
+    move(LINES - 1, 0);
+    clrtoeol();
+    mvaddstr_clip(LINES - 1, 0, COLS, prompt);
+    int px = str_cols(prompt);
+    /* 右端に操作ヒント。入力が伸びて重なりそうなら消す */
+    int field_w = COLS - px;
+    if (px + str_cols(buf) + 2 < COLS - hint_w - 1) {
+        attron(A_DIM);
+        mvaddstr_clip(LINES - 1, COLS - hint_w - 1, hint_w, hint);
+        attroff(A_DIM);
+        field_w = COLS - hint_w - 1 - px;
     }
+    mvaddstr_clip(LINES - 1, px, field_w, buf);
+    int cx = px + str_cols(buf);
+    if (cx > COLS - 1) cx = COLS - 1;
+    move(LINES - 1, cx);
+}
+
+/* 入力中の文字列に1キーを反映する。変わったら true */
+static bool edit_input(char *buf, int max_len, int ch) {
+    int i = (int)strlen(buf);
+    if (ch == KEY_BACKSPACE || ch == 127 || ch == 8) {
+        if (i == 0) return false;
+        buf[utf8_prev(buf, i)] = '\0';
+        return true;
+    }
+    if (ch < 32 || ch >= 256 || i >= max_len - 1) return false;
+    /* UTF-8 はバイト単位で届くので 255 まで受け付ける */
+    buf[i] = (char)ch;
+    buf[i + 1] = '\0';
+    return true;
+}
+
+/* コマンド行での行入力。ESC で false（キャンセル）、Enter で true（確定）を返す。
+   打つたびに絞り込むファジー検索は search_mode()、履歴の出る ! は input_command() が自前のループで行う */
+static bool input_string(const char *prompt, char *buf, int max_len, const char *default_val) {
+    snprintf(buf, max_len, "%s", default_val ? default_val : "");
     curs_set(1);
     bool ok = false;
     while (1) {
-        /* 毎回行全体を描き直す（部分消去より単純で、全角文字でもずれない） */
-        move(LINES - 1, 0);
-        clrtoeol();
-        mvaddstr_clip(LINES - 1, 0, COLS, prompt);
-        int px = str_cols(prompt);
-        /* 右端に操作ヒント。入力が伸びて重なりそうなら消す */
-        int field_w = COLS - px;
-        if (px + str_cols(buf) + 2 < COLS - hint_w - 1) {
-            attron(A_DIM);
-            mvaddstr_clip(LINES - 1, COLS - hint_w - 1, hint_w, hint);
-            attroff(A_DIM);
-            field_w = COLS - hint_w - 1 - px;
-        }
-        mvaddstr_clip(LINES - 1, px, field_w, buf);
-        int cx = px + str_cols(buf);
-        if (cx > COLS - 1) cx = COLS - 1;
-        move(LINES - 1, cx);
+        draw_input(prompt, buf, " Enter:確定 ESC:取消 ");
         refresh();
-
         int ch = getch();
         if (ch == 27) break;
         if (ch == '\n' || ch == KEY_ENTER) { ok = true; break; }
-        if (ch == KEY_BACKSPACE || ch == 127 || ch == 8) {
-            if (i == 0) continue;
-            i = utf8_prev(buf, i);
-            buf[i] = '\0';
-        } else if (ch >= 32 && ch < 256 && i < max_len - 1) {
-            /* UTF-8 はバイト単位で届くので 255 まで受け付ける */
-            buf[i++] = (char)ch;
-            buf[i] = '\0';
-        }
+        edit_input(buf, max_len, ch);
     }
     curs_set(0);
     return ok;
@@ -697,6 +705,47 @@ static bool save_bookmarks(void) {
         fprintf(f, "%s\t%s\n", bookmarks[i].name, bookmarks[i].path);
     fclose(f);
     return true;
+}
+
+/* ---- コマンドの履歴 ---------------------------------------------------- */
+
+static char *history[MAX_HISTORY];   /* 古い順 */
+static int history_count = 0;
+
+/* ファイルから読み直す（ほかの窓の fd が足したものも入る） */
+static void load_history(void) {
+    char path[MAX_PATH], line[MAX_CMD];
+    while (history_count > 0) free(history[--history_count]);
+    home_path(path, sizeof(path), HISTORY_FILE);
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    while (history_count < MAX_HISTORY && fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\n")] = '\0';
+        if (line[0] && (history[history_count] = strdup(line))) history_count++;
+    }
+    fclose(f);
+}
+
+/* 実行したコマンドをいちばん新しいものとして覚える（同じものは1つだけ）。
+   空白で始まるものは残さない（bash の ignorespace と同じ）。書けなくても実行の邪魔はしない */
+static void add_history(const char *cmd) {
+    if (cmd[0] == '\0' || cmd[0] == ' ') return;
+    load_history();
+    int old = 0;
+    while (old < history_count && strcmp(history[old], cmd) != 0) old++;
+    if (old == history_count && history_count == MAX_HISTORY) old = 0;   /* いっぱいなら一番古いもの */
+    if (old < history_count) {
+        free(history[old]);
+        memmove(&history[old], &history[old + 1], (size_t)(history_count - old - 1) * sizeof(history[0]));
+        history_count--;
+    }
+    if ((history[history_count] = strdup(cmd))) history_count++;
+    char path[MAX_PATH];
+    home_path(path, sizeof(path), HISTORY_FILE);
+    FILE *f = ensure_data_dir() ? fopen(path, "w") : NULL;
+    if (!f) return;
+    for (int i = 0; i < history_count; i++) fprintf(f, "%s\n", history[i]);
+    fclose(f);
 }
 
 /* ---- ディレクトリ読み込み ---------------------------------------------- */
@@ -1107,7 +1156,7 @@ static void show_help(void) {
         "                        N:残りは全部飛ばす C:中止）。同じ場所へのコピーは _copy 付きの名前",
         "                        コピー・移動・削除の間は進み具合が出て、ESC で中止できる",
         "    r / d             : 名前変更 / 削除（ディレクトリは再帰削除・要確認）",
-        "    !                 : シェルコマンド（%f は選択中のファイル名に展開）",
+        "    !                 : シェルコマンド（%f は選択中のファイル名に展開。↑↓ で履歴）",
         "    y                 : 選択中のパスをクリップボードへコピー（端末の OSC 52）",
         "    e                 : mi で開く",
         "    b / B             : ブックマーク一覧 / 現在のディレクトリを登録",
@@ -1824,6 +1873,7 @@ static bool expand_placeholders(const char *input, const char *file, char *out, 
 /* シェルコマンドを実行する（%f は選択中のファイル名）。終わったら Enter 待ちしてから読み直す */
 static void run_shell(const char *input) {
     if (input[0] == '\0') { set_error("コマンドを入力してください"); return; }
+    add_history(input);
     char cmd[MAX_CMD];
     if (strstr(input, "%f") != NULL && mark_count > 0) {
         /* マークがあれば %f はマークした全部（cwd にあるものは名前だけ）を空白区切りで */
@@ -1852,10 +1902,70 @@ static void run_shell(const char *input) {
     reload_entries();
 }
 
+/* ! の入力。コマンド行の上に、前に打ったコマンドの一覧を出す（新しいものほど下）。打った文字を含むものだけに絞り、
+   ↑↓・ホイール・クリックで選んだものを入力欄に入れる（そのまま Enter で実行、続けて直してもよい） */
+static bool input_command(char *buf, int max_len) {
+    char typed[MAX_CMD] = "";   /* 自分で打った文字列。選んでいる間も絞り込みはこれで行う */
+    int sel = 0;                /* 0 = 打っている文字列、1 = いちばん新しいもの、2 = その前… */
+    bool ok = false;
+    buf[0] = '\0';
+    load_history();
+    curs_set(1);
+    while (1) {
+        const char *hits[MAX_HISTORY];
+        int n = 0;
+        for (int i = history_count - 1; i >= 0; i--)
+            if (strstr(history[i], typed)) hits[n++] = history[i];
+
+        draw_screen();
+        int rows = n < HISTORY_ROWS ? n : HISTORY_ROWS;
+        if (rows > LINES - 5) rows = LINES - 5;
+        int top = sel > rows ? sel - rows : 0;   /* いちばん下の行が hits[top] */
+        int bottom = LINES - 4, w = 24;
+        if (rows > 0) {
+            for (int r = 0; r < rows; r++)
+                if (str_cols(hits[top + r]) + 4 > w) w = str_cols(hits[top + r]) + 4;
+            if (w > COLS) w = COLS;
+            for (int r = 0; r < rows; r++) {
+                if (top + r + 1 == sel) attron(A_REVERSE);
+                mvhline(bottom - r, 1, ' ', w - 2);
+                mvaddstr_clip(bottom - r, 2, w - 4, hits[top + r]);
+                attroff(A_REVERSE);
+            }
+            draw_box(bottom - rows, 0, rows + 2, w, "履歴");
+        }
+        draw_input("!", buf, n > 0 ? " ↑↓:履歴 Enter:実行 ESC:取消 " : " Enter:実行 ESC:取消 ");
+        refresh();
+
+        int ch = getch(), next = sel;
+        if (ch == 27) break;
+        if (ch == '\n' || ch == KEY_ENTER) { ok = true; break; }
+        if (ch == KEY_UP || ch == 16) next++;            /* 16 = Ctrl-p */
+        else if (ch == KEY_DOWN || ch == 14) next--;     /* 14 = Ctrl-n */
+        else if (ch == KEY_MOUSE) {
+            MEVENT ev;
+            if (getmouse(&ev) != OK) continue;
+            if (is_right_click(ev.bstate)) break;
+            if (wheel_dir(ev.bstate)) next -= wheel_dir(ev.bstate);
+            else if (is_left_click(ev.bstate) && ev.x < w && ev.y <= bottom && ev.y > bottom - rows)
+                next = top + bottom - ev.y + 1;
+        } else if (edit_input(buf, max_len, ch)) {
+            snprintf(typed, sizeof(typed), "%s", buf);
+            sel = 0;
+            continue;
+        }
+        if (next < 0 || next > n || next == sel) continue;
+        sel = next;
+        snprintf(buf, max_len, "%s", sel ? hits[sel - 1] : typed);
+    }
+    curs_set(0);
+    return ok;
+}
+
 /* ! キー: コマンド行でシェルコマンドを入力して実行する */
 static void run_user_command(void) {
     char input[MAX_CMD];
-    if (!input_string("!", input, sizeof(input), NULL)) return;
+    if (!input_command(input, sizeof(input))) return;
     if (input[0] == '\0') return;
     run_shell(input);
 }
