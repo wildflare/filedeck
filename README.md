@@ -4,7 +4,7 @@ English | [日本語](README.ja.md)
 
 A file manager for the terminal, driven by single keys, with a live preview. The command is `fd`.
 
-![A list on the left, a preview on the right, and the Goto menu opened with g](docs/filedeck.png)
+![A list on the left, and the selected picture on the right](docs/pictures.png)
 
 - **List and preview side by side.** Text files show their first lines, folders their contents.
 - **Pictures too.** JPEG, PNG, GIF, BMP, PSD and PPM files appear in the preview: real pictures in terminals with Sixel
@@ -20,7 +20,7 @@ A file manager for the terminal, driven by single keys, with a live preview. The
 - Plain C and ncurses, nothing else to install. (Pictures are read with [stb_image](https://github.com/nothings/stb), which is
   included; public domain or MIT.)
 
-![With a picture selected, the preview shows it](docs/pictures.png)
+![A source file in the preview, and the Goto menu opened with g](docs/list.png)
 
 > Prompts, the help screen (`?`) and the comments in the source are in Japanese.
 
