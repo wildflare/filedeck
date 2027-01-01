@@ -2,7 +2,7 @@
 
 English | [日本語](README.ja.md)
 
-A single-key file manager for the terminal. The command is `fd`.
+A file manager that runs in the terminal, driven by single keys. The command is `fd`.
 
 ![A list on the left, and the selected picture on the right](docs/pictures.png)
 
