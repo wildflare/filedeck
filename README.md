@@ -9,16 +9,19 @@ The screen and the keys are modelled on the file picker of the [Helix](https://h
 
 - **List and preview side by side.** Text files show their first lines, folders their contents.
 - **Pictures too.** JPEG, PNG, GIF, BMP, PSD and PPM files appear in the preview: real pictures in terminals with Sixel
-  (such as Windows Terminal), coarse colored blocks elsewhere. Phone photos are turned the right way up.
+  (such as Windows Terminal), coarse colored blocks elsewhere.
 - **Fuzzy search.** Press `/` and type: the list narrows with every key, best match first.
 - **One key, one action.** `c` copy, `x` cut, `p` paste, `d` delete, `r` rename. Mark several items with `Space`,
   even across folders.
+- **Shell commands.** `!` runs a command on the selected files and lists the ones you ran before.
 - **Mouse too.** Click to select, double-click to open, right-click to go up, wheel to scroll.
 - **Keeps itself up to date.** Changes made by other programs appear within about a second. If the current folder is renamed
   or deleted, filedeck follows it or moves to the nearest parent.
 - **Full-width names** (Japanese and so on) line up correctly, and keys work even with the Japanese input method on.
 - Plain C and ncurses, nothing else to install. (Pictures are read with [stb_image](https://github.com/nothings/stb), which is
   included; public domain or MIT.)
+
+![With a picture selected, the preview shows it](docs/pictures.png)
 
 > Prompts, the help screen (`?`) and the comments in the source are in Japanese.
 
@@ -89,6 +92,16 @@ There is no trash: deleted files are gone.
 | `a` / `R` | Automatic reload on or off / reload now |
 | `m` | Mouse on or off (turn it off to select text with your terminal) |
 
+### Pictures
+
+Select a picture and it appears in the preview, with its size in pixels above it.
+
+- JPEG, PNG, GIF (first frame), BMP, PSD and PPM work. WebP, SVG, HEIC and pictures over 36 megapixels do not.
+- filedeck asks the terminal whether it can show Sixel graphics the first time you select a picture. If it guesses wrong, set the
+  environment variable `FD_GRAPHICS` to `sixel` or `blocks`.
+- A picture is read once you stop for 0.15 seconds, so moving through a folder stays quick, and any key interrupts the reading
+  of a large photo. Phone photos are turned the right way up.
+
 ### Commands
 
 Press `:` and type: `:cd PATH`, `:mkdir NAME`, `:touch NAME`, `:rename NAME`, `:sh COMMAND`, `:sort name|size|time`, `:q` and
@@ -99,9 +112,9 @@ others. The [Japanese manual](README.ja.md) lists them all.
 - A folder is shown up to 4096 items; filedeck tells you if there are more.
 - `gr` runs a command called `gt` on the selected folder. That is the author's own Git tool, which is not published; put your own script
   with that name in your PATH if you like.
-- Bookmarks and the last folder are kept in `~/.local/share/filedeck`.
+- Bookmarks, the command history and the last folder are kept in `~/.local/share/filedeck`.
 - [HACKING.md](HACKING.md) describes the design and how to test (in Japanese).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). `stb_image.h` is by Sean Barrett, public domain or MIT (see the end of the file).
