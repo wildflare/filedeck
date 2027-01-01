@@ -3,7 +3,6 @@
 English | [日本語](README.ja.md)
 
 A file manager for the terminal, driven by single keys, with a live preview. The command is `fd`.
-The screen and the keys are modelled on the file picker of the [Helix](https://helix-editor.com/) editor.
 
 ![A list on the left, a preview on the right, and the Goto menu opened with g](docs/filedeck.png)
 

@@ -81,7 +81,7 @@
 #define GT_BIN        "gt"
 
 typedef enum { SORT_NAME, SORT_SIZE, SORT_TIME } SortMode;
-/* Helix 風のモード。NOR = キーがコマンド、INS = 検索欄に文字を打っている */
+/* モード。NOR = キーがコマンド、INS = 検索欄に文字を打っている */
 typedef enum { MODE_NORMAL, MODE_INSERT } InputMode;
 
 typedef struct {
@@ -806,7 +806,7 @@ static int compare_entries(const void *a, const void *b) {
     const FileEntry *eb = (const FileEntry *)b;
     /* ".." は常に先頭 */
     if (is_parent(ea) != is_parent(eb)) return is_parent(ea) ? -1 : 1;
-    /* 検索中は一致スコア順（Helix のピッカーと同じ）。同点なら短い名前を先に */
+    /* 検索中は一致スコア順。同点なら短い名前を先に */
     if (filter_text[0]) {
         if (ea->score != eb->score) return ea->score > eb->score ? -1 : 1;
         size_t la = strlen(ea->name), lb = strlen(eb->name);
@@ -1920,7 +1920,7 @@ static void draw_ui(void) {
     pic_touched = false;
 }
 
-/* ---- メニュー（Helix の which-key 風ポップアップ） ---------------------- */
+/* ---- メニュー（続けて押せるキーの一覧を出すポップアップ） ---------------- */
 
 /* 右下に items の一覧を出して1キー待ち、選ばれた項目のキーを返す。
    一覧にないキー・ESC・枠の外のクリックは 0（何もしない）。pending はステータスラインに出す入力途中のキー */
@@ -2400,7 +2400,7 @@ static void delete_selected(void) {
     else if (n > 1) set_status("%d 件を削除しました", n);
 }
 
-/* x: 選択中の項目のマークを付け外しして1つ下へ（Helix の x と同じく下へ伸ばしていける） */
+/* Space: 選択中の項目のマークを付け外しして1つ下へ（続けて押すと下へ伸ばしていける） */
 static void toggle_mark(int count) {
     for (int i = 0; i < count; i++) {
         FileEntry *e = selected();
@@ -2741,7 +2741,7 @@ static void handle_mouse(void) {
     if (is_double_click(idx)) open_selected();
 }
 
-/* ファジー検索モード（/ と f）。打つたびに絞り込み、一致の良い順に並べる。Helix のピッカーと同じく
+/* ファジー検索モード（/ と f）。打つたびに絞り込み、一致の良い順に並べる。
    Enter で開く: フォルダならそこへ入って検索を続け、ファイルなら絞り込んだままノーマルモードに戻って開く。
    Ctrl-f は開かずに絞り込んだままノーマルモードへ（そこから d・r などをする用）。
    ESC は取り消し: 同じフォルダにいれば入る前の絞り込みとカーソルに戻し、移動した後なら絞り込みを解除する */
@@ -2776,7 +2776,7 @@ static void search_mode(void) {
         if (ch == '\n' || ch == KEY_ENTER) {
             FileEntry *cur = selected();
             if (!cur) continue;
-            if (cur->is_dir) { /* 入った先で続けて絞り込める（Helix のファイルエクスプローラーと同じ） */
+            if (cur->is_dir) { /* 入った先で続けて絞り込める */
                 if (is_parent(cur)) go_parent(); else change_dir(cur->name);
                 search_query[0] = '\0';
                 continue;
@@ -2995,7 +2995,7 @@ int main(int argc, char *argv[]) {
         init_pair(4, COLOR_RED, -1);    /* リンク切れ・エラー */
         init_pair(5, COLOR_YELLOW, -1); /* 検索文字列・一致した文字・メニューのキー */
         init_pair(9, COLOR_MAGENTA, -1); /* マークした項目 */
-        /* ステータスラインとモード表示 (NOR / INS)。256色なら Helix の既定テーマに近い色にする */
+        /* ステータスラインとモード表示 (NOR / INS)。256色なら落ち着いた色にする */
         bool rich = COLORS >= 256;
         init_pair(6, rich ? 252 : COLOR_BLACK, rich ? 236 : COLOR_WHITE);  /* ステータスライン */
         init_pair(7, rich ? 235 : COLOR_BLACK, rich ? 147 : COLOR_BLUE);   /* NOR */
