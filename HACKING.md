@@ -11,14 +11,14 @@ make clean  # バイナリ削除
 ```
 
 依存: `libncursesw` (`-lncursesw`)、C11。`-Wall -Wextra` で警告ゼロを維持すること。
-自動テストは無い。手動確認と pty ハーネスの手順は後ろの「動作確認の方法」と「pty ハーネス」。
+画像のプレビューの試験は `python3 tests/picture_test.py`（Sixel の端末のまねの中で動かす。約 30 秒。python3-numpy・python3-pil）。ほかの自動テストは無い。手動確認と pty ハーネスの手順は後ろの「動作確認の方法」と「pty ハーネス」。
 
 ## アーキテクチャ
 
-単一ファイル (`main.c`) の TUI ファイルマネージャー。ncurses で描画し、`main()` のループでキー入力を
+TUI ファイルマネージャー。本体は `main.c`、画像を読んで端末に送る文字列にするのは `picture.c`（読み込みは `stb_image.h`。無改造）。ncurses で描画し、`main()` のループでキー入力を
 処理する。画面とキー操作は **Helix エディタのファイルピッカー風**（左に一覧・右にプレビュー・
 モード表示付きのステータスライン・`g` の which-key メニュー・`/` のファジー検索・`:` コマンド）。
-ファイルはコメントバナーで以下のセクションに区切られている:
+`main.c` はコメントバナーで以下のセクションに区切られている:
 
 | セクション | 主な関数 |
 |------------|----------|
@@ -35,7 +35,7 @@ make clean  # バイナリ削除
 | 表示フォーマット | `format_size` / `format_mode` / `format_time` |
 | ヘルプ | `draw_frame` / `show_help` |
 | ブックマーク一覧 | `bookmark_menu` |
-| プレビュー | `sanitize_line` / `preview_add` / `preview_message` / `preview_dir` / `preview_file` / `update_preview` / `draw_preview` |
+| プレビュー | `sanitize_line` / `preview_add` / `preview_message` / `preview_dir` / `preview_file` / `update_preview` / `list_hash` / `draw_preview` / `find_picture` / `show_picture` / `load_picture` |
 | メイン描画 | `position_text` / `draw_key_hints` / `draw_name` / `entry_details` / `draw_list_pane` / `draw_statusline` / `draw_screen` / `draw_ui` |
 | メニュー | `menu_popup` |
 | 各コマンド | `open_with` / `expand_placeholders` / `run_shell` / `input_command` / `run_user_command` / `rename_to` / `rename_selected` / `create_entry` / ファイル操作（`progress_begin` / `draw_progress` / `progress_tick` / `scan_tree` / `remove_tree` / `copy_file` / `copy_tree`）/ `delete_selected` / `toggle_mark` / `mark_all` / `clear_marks` / `clip_set` / `copy_name` / `describe_for_conflict` / `paste_clipboard` / `add_bookmark_as` / `add_bookmark` / `open_selected` / `adjust_auto_interval` / `go_home` / `reload_command` / `auto_reload_tick` / `toggle_auto_reload` / `toggle_hidden` / `toggle_preview` / `toggle_mouse` / `handle_mouse` / `search_mode` / `goto_menu` / `is_cmd` / `execute_command` / `command_mode` |
@@ -94,7 +94,7 @@ make clean  # バイナリ削除
 10. **マウス購読の切り替えは `set_mouse()` に集約。** `mousemask()` を直接呼ばない。
 11. **`timeout()` はメインループの `read_key()` の直前だけ。** 直後に `timeout(-1)` で戻す。戻し忘れると
     `confirm()` が時間切れで N を返し、`input_string()` が勝手にキャンセルされる。
-    例外は `progress_tick()` の `timeout(0)`（キーを覗くだけ）で、これも読んだらすぐ `timeout(-1)` に戻す。
+    例外は `progress_tick()` の `timeout(0)`（キーを覗くだけ）と `search_mode()`（画像を待つとき）で、これも読んだらすぐ `timeout(-1)` に戻す。
 12. **再読み込みは `reload_entries()` / `reload_select()` 経由。** `load_entries()` 直呼びは
     カーソルがインデックス基準になり、行が増減すると別のファイルに飛ぶ。
 13. **更新時刻の比較は `same_time()`（ナノ秒まで）。** `st_mtime`（秒）だけだと
@@ -110,6 +110,10 @@ make clean  # バイナリ削除
     ファイルを消す・動かす操作の後は `prune_marks()` で無くなったマークを捨てる。
 18. **長い処理は `progress_begin()` → 合間に `progress_tick()`。** `prog.cancelled` が立ったら止めて、
     途中まで作ったものは `remove_tree(..., false)` で消す。`nftw` のコールバックは引数を取れないので状態は `prog` に置く。
+19. **画面に出すのは `refresh()` でなく `show_screen()`。** 画像は ncurses を通さずに端末へ直接送るので、ncurses は
+    そこを空白だと思っている。`show_screen()` は、要らなくなった画像の行を書き直させて消す。画像を出すのは `draw_ui()`
+    （`show_picture()`）だけで、メニューなどを重ねた後の `draw_ui()` が描き直す。一覧が動いたときも消して出し直す
+    （ncurses が端末の画面を送ると、画像も一緒にずれるため）。全画面を使う画面を足したら `pic_want.on = false` にする。
 
 ### マウス
 

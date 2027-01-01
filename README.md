@@ -8,6 +8,8 @@ The screen and the keys are modelled on the file picker of the [Helix](https://h
 ![A list on the left, a preview on the right, and the Goto menu opened with g](docs/filedeck.png)
 
 - **List and preview side by side.** Text files show their first lines, folders their contents.
+- **Pictures too.** JPEG, PNG, GIF, BMP, PSD and PPM files appear in the preview: real pictures in terminals with Sixel
+  (such as Windows Terminal), coarse colored blocks elsewhere. Phone photos are turned the right way up.
 - **Fuzzy search.** Press `/` and type: the list narrows with every key, best match first.
 - **One key, one action.** `c` copy, `x` cut, `p` paste, `d` delete, `r` rename. Mark several items with `Space`,
   even across folders.
@@ -15,7 +17,8 @@ The screen and the keys are modelled on the file picker of the [Helix](https://h
 - **Keeps itself up to date.** Changes made by other programs appear within about a second. If the current folder is renamed
   or deleted, filedeck follows it or moves to the nearest parent.
 - **Full-width names** (Japanese and so on) line up correctly, and keys work even with the Japanese input method on.
-- One C file and ncurses, nothing else.
+- Plain C and ncurses, nothing else to install. (Pictures are read with [stb_image](https://github.com/nothings/stb), which is
+  included; public domain or MIT.)
 
 > Prompts, the help screen (`?`) and the comments in the source are in Japanese.
 

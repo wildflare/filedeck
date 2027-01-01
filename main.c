@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <wchar.h>
 #include <wctype.h>
+#include "picture.h"
 
 #define MAX_FILES     4096
 #define MAX_FILENAME  256
@@ -45,6 +46,10 @@
 #define PREVIEW_READ_BYTES 32768
 /* フォルダのプレビューで並べ替えに集める最大件数 */
 #define PREVIEW_DIR_MAX 1024
+
+/* 画像のプレビュー: キーがこれだけ止まったら読む (ms)。作ったものを覚えておく数 */
+#define PICTURE_WAIT_MS 150
+#define PICTURE_CACHE 6
 
 /* ホイール1回でスクロールする行数 */
 #define WHEEL_LINES   3
@@ -334,6 +339,43 @@ static bool preview_active(void) { return show_preview && COLS >= PREVIEW_MIN_CO
 /* 左ペイン（一覧の枠）の幅。プレビューがなければ全幅 */
 static int list_width(void) { return preview_active() ? COLS / 2 : COLS; }
 
+/* ---- 端末に直接描く画像 ----
+   画像は ncurses を通さずに端末へ送るので、ncurses はそこを空白だと思っている。そのため、画面への出力は refresh() でなく
+   show_screen() を使う。前の画像がもう要らなければ、その行を ncurses に書き直させて消す。
+   枠やメニューは画像の上に重ねてよい（文字を書いた所の画像は消える）。画像を描き直すのは draw_ui() だけ */
+typedef struct {
+    bool on;
+    char key[MAX_PATH + MAX_FILENAME + 64];     /* どの画像か（preview_key） */
+    int y, x, rows, cols;                       /* 描いてよい範囲 */
+    unsigned list;                              /* 左の一覧に見えているもの（list_hash） */
+} PictureBox;
+static PictureBox pic_want;     /* 今の画面に出したいもの（draw_preview が決める） */
+static PictureBox pic_shown;    /* 端末に出ているもの */
+static bool pic_touched;        /* 上に何か重なったかもしれない: 次の draw_ui() で描き直す */
+
+static bool same_box(const PictureBox *a, const PictureBox *b) {
+    return a->on == b->on && a->y == b->y && a->x == b->x && a->rows == b->rows && a->cols == b->cols &&
+           strcmp(a->key, b->key) == 0;
+}
+
+/* 一覧が動くと、ncurses は端末の画面を送って済ませることがあり、そのとき画像も一緒にずれる。そのため、一覧に見えている
+   ものが変わったときも、消して描き直す */
+static void show_screen(void) {
+    if (pic_shown.on && (!same_box(&pic_shown, &pic_want) || pic_shown.list != pic_want.list)) {
+        int h = pic_shown.y + pic_shown.rows > LINES ? LINES - pic_shown.y : pic_shown.rows;
+        if (h > 0) wredrawln(stdscr, pic_shown.y, h);
+        pic_shown.on = false;
+    }
+    pic_touched = true;
+    refresh();
+}
+
+/* 端末の画面が変わった（外部コマンドから戻った・窓の大きさが変わった）: 出ている画像はもうないとみなす */
+static void forget_picture(void) {
+    pic_shown.on = false;
+    picture_ask_again();
+}
+
 /* 単調増加のミリ秒。ダブルクリック判定と自動再読み込みの計測に使う */
 static long now_ms(void) {
     struct timespec ts;
@@ -444,7 +486,8 @@ static bool run_command(const char *cmd, bool pause) {
         }
     }
     reset_prog_mode();
-    refresh();
+    forget_picture();
+    show_screen();
     return ret == 0;
 }
 
@@ -558,7 +601,7 @@ static int choose(void (*backdrop)(void), const char *msg, const char *const inf
             if (keys[i] == def) attroff(A_REVERSE);
             cx += str_cols(labels[i]) + 3;
         }
-        refresh();
+        show_screen();
 
         int ch = read_key();
         if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
@@ -566,7 +609,8 @@ static int choose(void (*backdrop)(void), const char *msg, const char *const inf
         if (ch == '\n' || ch == KEY_ENTER) return def;
         if (ch == 27 || ch == 'q') return cancel;
         if (ch == KEY_RESIZE) { /* 背景を描き直してから、新しい中央に枠を置き直す */
-            if (backdrop) backdrop(); else erase();
+            forget_picture();
+            if (backdrop) backdrop(); else { erase(); pic_want.on = false; }
             continue;
         }
         if (ch == KEY_MOUSE) {
@@ -639,7 +683,7 @@ static bool input_string(const char *prompt, char *buf, int max_len, const char 
     bool ok = false;
     while (1) {
         draw_input(prompt, buf, " Enter:確定 ESC:取消 ");
-        refresh();
+        show_screen();
         int ch = getch();
         if (ch == 27) break;
         if (ch == '\n' || ch == KEY_ENTER) { ok = true; break; }
@@ -1118,6 +1162,7 @@ static void format_time(time_t mtime, char *buf, size_t buf_size) {
 /* ヘルプ・ブックマーク一覧の共通の枠: タイトル + 区切り線 / 区切り線 + フッター。
    中身は 2 行目から LINES - 3 行目まで（frame_rows() 行） */
 static void draw_frame(const char *title, const char *footer) {
+    pic_want.on = false;
     erase();
     attron(A_BOLD);
     mvaddstr_clip(0, 1, COLS - 1, title);
@@ -1232,7 +1277,7 @@ static void show_help(void) {
         draw_frame("filedeck (fd) - Help", footer);
         for (int i = 0; i < rows && scroll + i < total; i++)
             mvaddstr_clip(i + 2, 0, COLS, lines[scroll + i]);
-        refresh();
+        show_screen();
 
         /* 範囲外になっても次のループ先頭で丸められる */
         int ch = read_key();
@@ -1292,7 +1337,7 @@ static void bookmark_menu(void) {
             mvaddstr_clip(y, 2 + name_w + 2, COLS - name_w - 4, path);
             if (idx == sel) attroff(A_REVERSE);
         }
-        refresh();
+        show_screen();
 
         int ch = read_key();
         if (ch == 27 || ch == 'q') break;
@@ -1361,6 +1406,8 @@ static bool preview_numbered = false;
 /* いま preview_lines に入っている内容の識別子。同じなら読み直さない */
 static char preview_key[MAX_PATH + MAX_FILENAME + 64] = "";
 static PreviewName preview_names[PREVIEW_DIR_MAX];
+/* 画像のとき: 点の数（画像でなければ 0） */
+static int preview_pic_w = 0, preview_pic_h = 0;
 
 /* 1行を表示できる形に写す。タブは4桁ごとの空白、CR は捨て、制御文字・不正なバイトは "?" にする
    （端末に生の制御文字を送ると画面が崩れる） */
@@ -1474,6 +1521,13 @@ static void preview_file(const FileEntry *e) {
     if (memchr(buf, '\0', len)) {
         char size[16];
         format_size(e->size, size, sizeof(size));
+        int w, h;
+        if (COLORS >= 256 && picture_info(e->name, &w, &h)) {
+            preview_message("画像 %d×%d・%s", w, h, size);
+            preview_pic_w = w;
+            preview_pic_h = h;
+            return;
+        }
         preview_message("(バイナリファイル・%s)", size);
         return;
     }
@@ -1497,6 +1551,7 @@ static void update_preview(const FileEntry *e) {
     snprintf(preview_key, sizeof(preview_key), "%s", key);
     preview_count = 0;
     preview_numbered = false;
+    preview_pic_w = preview_pic_h = 0;
     if (!e) return;
     if (e->is_broken)              preview_message("(リンク切れ)");
     else if (e->is_dir)            preview_dir(e->name);
@@ -1504,8 +1559,24 @@ static void update_preview(const FileEntry *e) {
     else                           preview_file(e);
 }
 
+/* 左の一覧に見えている名前の並びから作る数。並びが変われば変わる */
+static unsigned list_hash(void) {
+    unsigned h = 2166136261u;
+    for (int i = scroll_offset; i < entry_count && i < scroll_offset + visible_rows(); i++)
+        for (const char *p = entries[i].name; ; p++) {
+            h = (h ^ (unsigned char)*p) * 16777619u;
+            if (!*p) break;
+        }
+    return h;
+}
+
 /* (y, x) から h 行 × w 桁にプレビューを描く */
 static void draw_preview(int y, int x, int h, int w) {
+    if (preview_pic_w > 0 && h > preview_count && w > 0) {  /* 画像は説明の下に */
+        pic_want = (PictureBox){.on = true, .y = y + preview_count, .x = x, .rows = h - preview_count, .cols = w};
+        snprintf(pic_want.key, sizeof(pic_want.key), "%s", preview_key);
+        pic_want.list = list_hash();
+    }
     int num_w = preview_numbered ? 3 : 0; /* PREVIEW_LINES (256) 行までなので3桁で足りる */
     for (int i = 0; i < h && i < preview_count; i++) {
         int cx = x;
@@ -1521,6 +1592,68 @@ static void draw_preview(int y, int x, int h, int w) {
         attron(preview_lines[i].attr);
         mvaddstr_clip(y + i, cx, w - (cx - x), preview_lines[i].text);
         attroff(preview_lines[i].attr);
+    }
+}
+
+/* 端末に送る形にした画像。使った順に並べ、あふれたら古いものから捨てる */
+typedef struct { PictureBox box; char *text; size_t len; } Picture;
+static Picture pictures[PICTURE_CACHE];
+
+static Picture *find_picture(const PictureBox *b) {
+    for (int i = 0; i < PICTURE_CACHE; i++) {
+        if (!pictures[i].text || !same_box(&pictures[i].box, b)) continue;
+        Picture p = pictures[i];
+        memmove(pictures + 1, pictures, (size_t)i * sizeof(*pictures));
+        pictures[0] = p;
+        return pictures;
+    }
+    return NULL;
+}
+
+static void write_all(const char *s, size_t n) {
+    while (n > 0) {
+        ssize_t k = write(STDOUT_FILENO, s, n);
+        if (k < 0 && errno != EINTR && errno != EAGAIN) return;
+        if (k > 0) { s += k; n -= (size_t)k; }
+    }
+}
+
+/* show_screen() の後に呼ぶ。もう作ってある画像なら出す（まだなら load_picture() を待つ） */
+static void show_picture(void) {
+    if (!pic_want.on || (pic_shown.on && !pic_touched)) return;
+    const Picture *p = find_picture(&pic_want);
+    if (!p) return;
+    char pos[32];
+    int n = snprintf(pos, sizeof(pos), "\0337\033[%d;%dH", pic_want.y + 1, pic_want.x + 1);
+    write_all(pos, (size_t)n);
+    write_all(p->text, p->len);
+    write_all("\0338", 2);         /* カーソルと色を、ncurses が思っているとおりに戻す */
+    pic_shown = pic_want;
+}
+
+/* まだ読んでいない画像があるか（あれば、キーが PICTURE_WAIT_MS 止まったときに load_picture() を呼ぶ） */
+static bool picture_waiting(void) { return pic_want.on && !pic_shown.on; }
+
+/* 読んで出す。途中でキーが来たらやめて、次に止まったときにまた初めから */
+static void load_picture(void) {
+    char typed[32];
+    picture_ask(typed, sizeof(typed));
+    for (size_t i = strlen(typed); i > 0; i--) ungetch((unsigned char)typed[i - 1]);
+    if (typed[0]) return;
+    if (!find_picture(&pic_want)) {
+        char *text;
+        size_t len;
+        const char *name = selected() ? selected()->name : "";
+        PictureResult r = picture_make(name, pic_want.cols, pic_want.rows, &text, &len);
+        if (r == PICTURE_STOPPED) return;
+        if (r == PICTURE_FAILED) {
+            preview_pic_w = 0;
+            preview_message("(表示できません)");
+            return;
+        }
+        free(pictures[PICTURE_CACHE - 1].text);
+        memmove(pictures + 1, pictures, (PICTURE_CACHE - 1) * sizeof(*pictures));
+        pictures[0] = (Picture){pic_want, text, len};
     }
 }
 
@@ -1746,6 +1879,7 @@ static void draw_statusline(void) {
 
 /* 全画面を描く（refresh はしない。ポップアップを重ねてから1回で送るため） */
 static void draw_screen(void) {
+    pic_want.on = false;
     erase();
     int lw = list_width();
     draw_list_pane(lw);
@@ -1778,8 +1912,12 @@ static void draw_screen(void) {
 }
 
 static void draw_ui(void) {
+    bool touched = pic_touched;     /* 前の draw_ui() の後に、ほかのものが画面に出たか */
     draw_screen();
-    refresh();
+    show_screen();
+    pic_touched = touched;
+    show_picture();
+    pic_touched = false;
 }
 
 /* ---- メニュー（Helix の which-key 風ポップアップ） ---------------------- */
@@ -1817,10 +1955,10 @@ static int menu_popup(const char *title, const char *pending, const MenuItem *it
             attroff(COLOR_PAIR(5) | A_BOLD);
             mvaddstr_clip(cy, cx + 3, x + w - 2 - (cx + 3), items[i].label);
         }
-        refresh();
+        show_screen();
 
         int ch = read_key();
-        if (ch == KEY_RESIZE) continue;
+        if (ch == KEY_RESIZE) { forget_picture(); continue; }
         if (ch == KEY_MOUSE) { /* 項目のクリックで選ぶ。それ以外のマウス操作は閉じるだけ */
             MEVENT ev;
             if (getmouse(&ev) == OK && is_left_click(ev.bstate) &&
@@ -1935,7 +2073,7 @@ static bool input_command(char *buf, int max_len) {
             draw_box(bottom - rows, 0, rows + 2, w, "履歴");
         }
         draw_input("!", buf, n > 0 ? " ↑↓:履歴 Enter:実行 ESC:取消 " : " Enter:実行 ESC:取消 ");
-        refresh();
+        show_screen();
 
         int ch = getch(), next = sel;
         if (ch == 27) break;
@@ -2082,7 +2220,7 @@ static void draw_progress(void) {
     attron(A_DIM);
     mvaddstr_clip(y + 5, x + w - 2 - str_cols("ESC:中止"), inner, "ESC:中止");
     attroff(A_DIM);
-    refresh();
+    show_screen();
 }
 
 /* 処理の合間に呼ぶ。0.1 秒ごとに枠を描き直し、ESC / q / Ctrl-C を見つけたら中止にする。
@@ -2620,7 +2758,10 @@ static void search_mode(void) {
     curs_set(1);
     while (1) {
         draw_ui();
+        timeout(picture_waiting() ? PICTURE_WAIT_MS : -1);
         int ch = getch();
+        timeout(-1);
+        if (ch == ERR) { load_picture(); continue; }
         int i = (int)strlen(search_query);
         if (ch == 27) {
             if (strcmp(current_path, before_path) == 0) {
@@ -2654,7 +2795,7 @@ static void search_mode(void) {
                 handle_mouse();
                 snprintf(search_query, sizeof(search_query), "%s", filter_text);
                 continue;
-            case KEY_RESIZE: clamp_view(); continue;
+            case KEY_RESIZE: forget_picture(); clamp_view(); continue;
             case 20: toggle_preview(); continue;                              /* Ctrl-t */
             case 21: i = 0; break;                                            /* Ctrl-u */
             case 23:                                                          /* Ctrl-w */
@@ -2870,9 +3011,10 @@ int main(int argc, char *argv[]) {
     int count = 0; /* 5j のような回数指定 */
     while (!quit_requested) {
         /* 自動再読み込み中だけ read_key を待たせない。他の画面に影響させないよう即座に戻す */
-        timeout(auto_reload ? auto_interval_ms : -1);
+        timeout(picture_waiting() ? PICTURE_WAIT_MS : auto_reload ? auto_interval_ms : -1);
         int ch = read_key();
         timeout(-1);
+        if (ch == ERR && picture_waiting()) { load_picture(); draw_ui(); continue; }
         if (ch == ERR) { /* 入力なしで時間切れ = 変更を確認するタイミング */
             if (auto_reload_tick()) draw_ui();
             continue;
@@ -2940,7 +3082,7 @@ int main(int argc, char *argv[]) {
             case 'R': case 18: case KEY_F(5): reload_command(); break; /* Ctrl-R / F5 */
             case KEY_F(1): case '?': show_help(); break;
             case KEY_MOUSE: handle_mouse(); break;
-            case KEY_RESIZE: clamp_view(); break;
+            case KEY_RESIZE: forget_picture(); clamp_view(); break;
         }
         draw_ui();
     }
