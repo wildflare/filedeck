@@ -12,7 +12,7 @@ A file manager that runs in the terminal, driven by single keys. The command is 
 - Mouse support and full-width (Japanese) file names
 - Picks up changes made by other programs
 
-Prompts and the help screen are in Japanese.
+Messages and the help screen are in English, or in Japanese when your locale (`LANG`) is Japanese.
 
 ## Getting started
 

@@ -114,7 +114,7 @@ class App:
         s.pid, s.f = pty.fork()
         if s.pid == 0:
             time.sleep(.1)
-            os.environ.update(TERM='xterm-256color', HOME=folder + '/home', LANG='C.UTF-8'); os.environ.pop('FD_GRAPHICS', None)
+            os.environ.update(TERM='xterm-256color', HOME=folder + '/home', LANG='ja_JP.UTF-8', LC_ALL=''); os.environ.pop('FD_GRAPHICS', None)
             os.execv(FD, ['fd', folder + '/pics'])
         fcntl.ioctl(s.f, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
         s.wait()

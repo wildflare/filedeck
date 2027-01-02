@@ -150,6 +150,23 @@ static char clip_paths[MAX_MARKS][MAX_PATH];
 static int clip_count = 0;
 static bool clip_cut = false;
 
+/* ---- 表示の言葉 -------------------------------------------------------- */
+
+/* 環境の言語が日本語なら日本語、ほかは英語で出す。画面に出す文は T(日本語, 英語) と並べて書く
+   （書式の %d などは、両方で同じ種類・同じ順に。違えばコンパイラが警告する） */
+static bool japanese = false;
+#define T(ja, en) (japanese ? (ja) : (en))
+
+static void init_language(void) {
+    /* その言語がシステムに入っていなくても、UTF-8 の文字は正しく扱う */
+    if (!setlocale(LC_ALL, "")) setlocale(LC_ALL, "C.UTF-8");
+    static const char *const names[] = {"LC_ALL", "LC_MESSAGES", "LANG"};
+    for (int i = 0; i < 3; i++) {
+        const char *v = getenv(names[i]);
+        if (v && v[0]) { japanese = strncmp(v, "ja", 2) == 0; return; }
+    }
+}
+
 /* ---- 文字列ユーティリティ ---------------------------------------------- */
 
 /* s の先頭1文字のバイト数を返し、*cols に表示カラム数を入れる。
@@ -457,6 +474,7 @@ static void vset_status(bool error, const char *fmt, va_list ap) {
 }
 
 /* 次のキー入力までフッターに出すメッセージ（操作の結果） */
+__attribute__((format(printf, 1, 2)))
 static void set_status(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -465,6 +483,7 @@ static void set_status(const char *fmt, ...) {
 }
 
 /* 失敗の通知。set_status と同じ場所に赤で出す */
+__attribute__((format(printf, 1, 2)))
 static void set_error(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -505,7 +524,7 @@ static bool run_with_arg(const char *command, const char *arg) {
 static void run_tool(const char *bin, const char *arg) {
     char escaped_bin[ESCAPED_SIZE(MAX_PATH)];
     shell_escape(bin, escaped_bin, sizeof(escaped_bin));
-    if (!run_with_arg(escaped_bin, arg)) set_error("実行に失敗しました: %s", bin);
+    if (!run_with_arg(escaped_bin, arg)) set_error(T("実行に失敗しました: %s", "Could not run %s"), bin);
 }
 
 /* ---- マウス ------------------------------------------------------------ */
@@ -625,6 +644,7 @@ static int choose(void (*backdrop)(void), const char *msg, const char *const inf
 }
 
 /* はい／いいえの確認。y（全角ｙも可）か [Y]es クリックで true、n・ESC・q・Enter・右クリックで false */
+__attribute__((format(printf, 2, 3)))
 static bool confirm(void (*backdrop)(void), const char *fmt, ...) {
     char msg[512];
     va_list ap;
@@ -682,7 +702,7 @@ static bool input_string(const char *prompt, char *buf, int max_len, const char 
     curs_set(1);
     bool ok = false;
     while (1) {
-        draw_input(prompt, buf, " Enter:確定 ESC:取消 ");
+        draw_input(prompt, buf, T(" Enter:確定 ESC:取消 ", " Enter:OK ESC:Cancel "));
         show_screen();
         int ch = getch();
         if (ch == 27) break;
@@ -853,7 +873,7 @@ static void wheel_move(int delta) {
 static void load_entries(void) {
     DIR *dir = opendir(".");
     if (!dir) {
-        set_error("ディレクトリを読めません: %s", current_path);
+        set_error(T("ディレクトリを読めません: %s", "Cannot read the folder: %s"), current_path);
         return;
     }
     entry_count = 0;
@@ -894,7 +914,7 @@ static void load_entries(void) {
     closedir(dir);
     /* 上限で打ち切ったことを黙って隠さない */
     if (truncated)
-        set_status("表示は %d 件までです（この先は省略しました）", MAX_FILES);
+        set_status(T("表示は %d 件までです（この先は省略しました）", "Only the first %d items are shown"), MAX_FILES);
     /* 自動再読み込みの基準。フィルターで件数が変わっても mtime は同じなので影響しない */
     struct stat dst;
     if (stat(".", &dst) == 0) dir_mtime = dst.st_mtim;
@@ -907,7 +927,7 @@ static void load_entries(void) {
    起動時のように「移動だけしておいて読み込みは1回にまとめたい」場合に使う */
 static bool set_current_dir(const char *path) {
     if (chdir(path) != 0) {
-        set_error("移動できません: %s", path);
+        set_error(T("移動できません: %s", "Cannot open the folder: %s"), path);
         return false;
     }
     if (getcwd(current_path, sizeof(current_path)) == NULL)
@@ -936,7 +956,7 @@ static FileEntry *selected(void) {
 /* 選択中のファイル名をシェル用にエスケープする。選択がなければ false */
 static bool selected_escaped(char *dst, size_t dst_size) {
     FileEntry *e = selected();
-    if (!e) { set_error("ファイルが選択されていません"); return false; }
+    if (!e) { set_error(T("ファイルが選択されていません", "No file is selected")); return false; }
     shell_escape(e->name, dst, dst_size);
     return true;
 }
@@ -1020,7 +1040,7 @@ static bool sync_cwd(void) {
     if (getcwd(cwd, sizeof(cwd)) != NULL) {
         if (strcmp(cwd, current_path) == 0) return false;
         snprintf(current_path, sizeof(current_path), "%s", cwd);
-        set_status("フォルダの場所が変わりました: %s", current_path);
+        set_status(T("フォルダの場所が変わりました: %s", "This folder has moved: %s"), current_path);
         return true;
     }
     if (errno != ENOENT) return false; /* 権限などの一時的な失敗は触らない */
@@ -1036,7 +1056,7 @@ static bool sync_cwd(void) {
         if (strcmp(path, "/") == 0) return false; /* ルートにも行けないなら諦める */
     }
     change_dir(path);   /* cwd・current_path・カーソル・フィルターをまとめて揃え直す */
-    set_status("表示中のフォルダが削除されました → %s", path);
+    set_status(T("表示中のフォルダが削除されました → %s", "The folder was deleted; now in %s"), path);
     return true;
 }
 
@@ -1116,7 +1136,8 @@ static int target_paths(char (*paths)[MAX_PATH]) {
         return mark_count;
     }
     FileEntry *e = selected();
-    if (!e || is_parent(e)) { set_error("対象がありません（x でマーク、または項目を選択）"); return 0; }
+    if (!e || is_parent(e)) { set_error(T("対象がありません（Space でマーク、または項目を選択）",
+            "Nothing to work on (select an item, or mark some with Space)")); return 0; }
     entry_path(e->name, paths[0], MAX_PATH);
     return 1;
 }
@@ -1173,7 +1194,7 @@ static void draw_frame(const char *title, const char *footer) {
 }
 
 static void show_help(void) {
-    static const char *lines[] = {
+    static const char *const ja[] = {
         "",
         "  ノーマルモード (NOR) の移動",
         "    j / k / ↓ / ↑     : 下 / 上へ（端で反対側へ回り込み。5j のように回数を付けられる）",
@@ -1263,7 +1284,99 @@ static void show_help(void) {
         "    fd /path          : 指定ディレクトリで開く",
         "    fd !              : 前回終了時のディレクトリで開く",
     };
-    const int total = (int)(sizeof(lines) / sizeof(lines[0]));
+    static const char *const en[] = {
+        "",
+        "  Moving around (normal mode, NOR)",
+        "    j / k / ↓ / ↑     : Down / up (wraps at the ends; 5j moves 5)",
+        "    l / Enter / →     : Enter a folder / view a file with less",
+        "    h / Backspace / ← : Parent folder (the cursor stays on the folder you left)",
+        "    Ctrl-d / Ctrl-u   : Half a screen down / up",
+        "    Ctrl-f / Ctrl-b   : One screen down / up (also PgDn / PgUp)",
+        "    Home / End        : Top / bottom",
+        "",
+        "  Marks (working on several items)",
+        "    Space             : Mark (*) or unmark, then go down (3 Space marks 3)",
+        "    %                 : Mark everything in the list; again to unmark",
+        "    ESC               : Clear the marks (when narrowed, that is cleared first)",
+        "    Marks stay when you change folders. c x d y and %f work on all of them",
+        "",
+        "  g (Goto menu)",
+        "    gg / ge           : Top / bottom",
+        "    gt / gc / gb      : Top / middle / bottom of the screen",
+        "    gh / g/           : Home (~) / root (/)",
+        "    gr                : Open with gt (on .. it opens this folder)",
+        "",
+        "  Files (one key each)",
+        "    c / x             : Copy / cut (all marked items, or the selected one)",
+        "    p                 : Paste. Asks about each name that already exists",
+        "                        (O:overwrite A:all the rest S:skip N:skip all C:cancel)",
+        "                        In the same folder, the copy is named with _copy",
+        "                        ESC stops a long copy, move or delete",
+        "    r / d             : Rename / delete (asks first; folders with contents)",
+        "    !                 : Shell command (%f is the selected file; ↑↓ history)",
+        "    y                 : Copy the path to the clipboard (OSC 52)",
+        "    e                 : Edit with mi",
+        "    b / B             : List bookmarks / add this folder",
+        "    f                 : Search (same as /)",
+        "",
+        "  View",
+        "    n / s / t         : Sort by name / size / time",
+        "    . / v             : Hidden files / preview on or off (v = Ctrl-t)",
+        "    R                 : Reload, keeping the cursor (also Ctrl-R / F5)",
+        "    a / m             : Auto reload / mouse on or off",
+        "",
+        "  Fuzzy search (/ starts it; the mode becomes INS)",
+        "    Typing            : Narrows the list, best matches first (mc finds main.c)",
+        "    ↓ / ↑ / Tab       : Move through the matches (also Ctrl-n / Ctrl-p)",
+        "    Ctrl-u / Ctrl-w   : Clear the search / delete one word",
+        "    Enter             : Enter a folder and keep searching / view a file",
+        "    Ctrl-f            : Keep the list narrowed, back to normal mode (d, r ...)",
+        "    Ctrl-t            : Preview on or off",
+        "    ESC               : Cancel the search",
+        "    ESC in normal mode: Clears the search, then the marks, then quits",
+        "",
+        "  Other keys",
+        "    :                 : Type a command (below)",
+        "    Ctrl-t            : Preview on or off",
+        "    Ctrl-R / F5       : Reload",
+        "    F1 / ?            : This help",
+        "    q                 : Quit",
+        "",
+        "  Commands (type after : and press Enter)",
+        "    :q  :quit         : Quit",
+        "    :cd [PATH]        : Go to a folder (home without PATH; ~ works)",
+        "    :sh CMD  :!CMD    : Run a shell command (%f is the selected file name)",
+        "    :mkdir NAME       : Make a folder",
+        "    :touch NAME       : Make an empty file (or update its time)",
+        "    :rename NAME  :mv : Rename (asks for the name if left out)",
+        "    :delete  :rm      : Delete (asks first)",
+        "    :e [FILE]         : Edit with mi (the selected file without FILE)",
+        "    :yank             : Copy the path to the clipboard",
+        "    :copy  :cut  :paste : Copy / cut / paste",
+        "    :sort name|size|time : Sort order",
+        "    :bookmark [NAME]  : Add a bookmark   :bookmarks : List them",
+        "    :reload  :hidden  :preview  :auto  :mouse  :help",
+        "",
+        "  Auto reload (on from the start; Auto in the status line)",
+        "    Looks for changes every second (less often where that is slow)",
+        "    Follows this folder when it is renamed or deleted",
+        "",
+        "  Mouse",
+        "    Click             : Move the cursor to that line",
+        "    Double click      : Open (same as Enter)",
+        "    Right click       : Parent folder / close the help, bookmarks or menu",
+        "    Wheel             : Move the cursor 3 lines (the list scrolls along)",
+        "",
+        "  Bookmarks (b)",
+        "    Enter:Go  d:Delete  E:Edit with mi  q/ESC:Close",
+        "",
+        "  Starting",
+        "    fd                : Open the current folder",
+        "    fd /path          : Open that folder",
+        "    fd !              : Open the folder you last quit in",
+    };
+    const char *const *lines = T(ja, en);
+    const int total = (int)(japanese ? sizeof(ja) / sizeof(ja[0]) : sizeof(en) / sizeof(en[0]));
     int scroll = 0;
 
     while (1) {
@@ -1272,7 +1385,8 @@ static void show_help(void) {
         if (scroll < 0) scroll = 0;
 
         char footer[128];
-        snprintf(footer, sizeof(footer), "j/k:スクロール  Space/PgDn・PgUp:ページ  q/ESC:閉じる  (%d-%d/%d)",
+        snprintf(footer, sizeof(footer), T("j/k:スクロール  Space/PgDn・PgUp:ページ  q/ESC:閉じる  (%d-%d/%d)",
+                "j/k:Scroll  Space/PgDn/PgUp:Page  q/ESC:Close  (%d-%d/%d)"),
                  scroll + 1, scroll + rows < total ? scroll + rows : total, total);
         draw_frame("filedeck (fd) - Help", footer);
         for (int i = 0; i < rows && scroll + i < total; i++)
@@ -1302,7 +1416,7 @@ static void show_help(void) {
 
 static void bookmark_menu(void) {
     if (bookmark_count == 0) {
-        set_status("ブックマークがありません（B で現在のディレクトリを登録）");
+        set_status(T("ブックマークがありません（B で現在のディレクトリを登録）", "No bookmarks yet (B adds this folder)"));
         return;
     }
     /* 今いる場所が登録済みならそこから始める */
@@ -1315,7 +1429,8 @@ static void bookmark_menu(void) {
 
         char title[64];
         snprintf(title, sizeof(title), "Bookmarks (%d)", bookmark_count);
-        draw_frame(title, "Enter:移動  d:削除  E:エディタで編集  q/ESC:閉じる");
+        draw_frame(title, T("Enter:移動  d:削除  E:エディタで編集  q/ESC:閉じる",
+                "Enter:Go  d:Delete  E:Edit the list  q/ESC:Close"));
         int name_w = 0;
         for (int i = 0; i < bookmark_count; i++)
             if (str_cols(bookmarks[i].name) > name_w) name_w = str_cols(bookmarks[i].name);
@@ -1373,10 +1488,10 @@ static void bookmark_menu(void) {
             bookmark_count--;
             if (!save_bookmarks()) {
                 load_bookmarks();   /* ファイルは書き換わっていないので、消さなかったことにする */
-                set_error("ブックマークを保存できません");
+                set_error(T("ブックマークを保存できません", "Cannot save the bookmarks"));
                 break;
             }
-            set_status("ブックマークを削除: %s", removed.name);
+            set_status(T("ブックマークを削除: %s", "Bookmark deleted: %s"), removed.name);
         } else if (ch == 'E' || ch == 'e') {
             char file[MAX_PATH];
             home_path(file, sizeof(file), BOOKMARK_FILE);
@@ -1452,6 +1567,7 @@ static void preview_add(const char *text, size_t len, attr_t attr) {
 }
 
 /* 中身の代わりに出す説明（薄く表示） */
+__attribute__((format(printf, 1, 2)))
 static void preview_message(const char *fmt, ...) {
     char buf[256];
     va_list ap;
@@ -1471,7 +1587,7 @@ static int compare_preview_names(const void *a, const void *b) {
    種類は d_type で見て、分からないときとリンクのときだけ stat する（件数が多くても重くしない） */
 static void preview_dir(const char *path) {
     DIR *d = opendir(path);
-    if (!d) { preview_message("(読めません: %s)", strerror(errno)); return; }
+    if (!d) { preview_message(T("(読めません: %s)", "(cannot read: %s)"), strerror(errno)); return; }
     int n = 0, total = 0;
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
@@ -1492,7 +1608,7 @@ static void preview_dir(const char *path) {
         }
     }
     closedir(d);
-    if (total == 0) { preview_message("(空のディレクトリ)"); return; }
+    if (total == 0) { preview_message(T("(空のディレクトリ)", "(empty folder)")); return; }
     qsort(preview_names, (size_t)n, sizeof(PreviewName), compare_preview_names);
     for (int i = 0; i < n && preview_count < PREVIEW_LINES - 1; i++) {
         char line[MAX_FILENAME + 2];
@@ -1502,14 +1618,14 @@ static void preview_dir(const char *path) {
                     : preview_names[i].is_link ? (COLOR_PAIR(3) | A_BOLD) : 0;
         preview_add(line, strlen(line), attr);
     }
-    if (total > preview_count) preview_message("… ほか %d 件", total - preview_count);
+    if (total > preview_count) preview_message(T("… ほか %d 件", "… and %d more"), total - preview_count);
 }
 
 /* 通常ファイルの先頭 PREVIEW_READ_BYTES を行に分ける。NUL を含めばバイナリとして中身は出さない */
 static void preview_file(const FileEntry *e) {
     static char buf[PREVIEW_READ_BYTES];
     int fd = open(e->name, O_RDONLY | O_CLOEXEC | O_NOCTTY);
-    if (fd < 0) { preview_message("(読めません: %s)", strerror(errno)); return; }
+    if (fd < 0) { preview_message(T("(読めません: %s)", "(cannot read: %s)"), strerror(errno)); return; }
     size_t len = 0;
     while (len < sizeof(buf)) {
         ssize_t r = read(fd, buf + len, sizeof(buf) - len);
@@ -1517,18 +1633,18 @@ static void preview_file(const FileEntry *e) {
         len += (size_t)r;
     }
     close(fd);
-    if (len == 0) { preview_message("(空のファイル)"); return; }
+    if (len == 0) { preview_message(T("(空のファイル)", "(empty file)")); return; }
     if (memchr(buf, '\0', len)) {
         char size[16];
         format_size(e->size, size, sizeof(size));
         int w, h;
         if (COLORS >= 256 && picture_info(e->name, &w, &h)) {
-            preview_message("画像 %d×%d・%s", w, h, size);
+            preview_message(T("画像 %d×%d・%s", "Picture %d×%d, %s"), w, h, size);
             preview_pic_w = w;
             preview_pic_h = h;
             return;
         }
-        preview_message("(バイナリファイル・%s)", size);
+        preview_message(T("(バイナリファイル・%s)", "(binary file, %s)"), size);
         return;
     }
     preview_numbered = true;
@@ -1553,9 +1669,9 @@ static void update_preview(const FileEntry *e) {
     preview_numbered = false;
     preview_pic_w = preview_pic_h = 0;
     if (!e) return;
-    if (e->is_broken)              preview_message("(リンク切れ)");
+    if (e->is_broken)              preview_message(T("(リンク切れ)", "(broken link)"));
     else if (e->is_dir)            preview_dir(e->name);
-    else if (!S_ISREG(e->mode))    preview_message("(特殊ファイル)"); /* FIFO を開くと止まる */
+    else if (!S_ISREG(e->mode))    preview_message(T("(特殊ファイル)", "(special file)")); /* FIFO を開くと止まる */
     else                           preview_file(e);
 }
 
@@ -1648,7 +1764,7 @@ static void load_picture(void) {
         if (r == PICTURE_STOPPED) return;
         if (r == PICTURE_FAILED) {
             preview_pic_w = 0;
-            preview_message("(表示できません)");
+            preview_message(T("(表示できません)", "(cannot show this)"));
             return;
         }
         free(pictures[PICTURE_CACHE - 1].text);
@@ -1663,7 +1779,7 @@ static void load_picture(void) {
 static void position_text(char *buf, size_t buf_size) {
     int parents = (entry_count > 0 && is_parent(&entries[0])) ? 1 : 0;
     int total = entry_count - parents, pos = current_selection + 1 - parents;
-    if (total <= 0) snprintf(buf, buf_size, " 0件 ");
+    if (total <= 0) snprintf(buf, buf_size, T(" 0件 ", " 0 "));
     else if (pos <= 0) snprintf(buf, buf_size, " -/%d ", total);
     else snprintf(buf, buf_size, " %d/%d ", pos, total);
 }
@@ -1755,7 +1871,7 @@ static void draw_list_pane(int lw) {
         attroff(COLOR_PAIR(5) | A_BOLD);
     } else if (input_mode == MODE_NORMAL) {
         attron(A_DIM);
-        mvaddstr_clip(1, qx, field_w, "/ で検索");
+        mvaddstr_clip(1, qx, field_w, T("/ で検索", "/ to search"));
         attroff(A_DIM);
     }
     attron(A_DIM);
@@ -1829,8 +1945,8 @@ static void draw_list_pane(int lw) {
     /* 中身がない（".." だけ）ことを、空白のままにせず言葉で示す */
     if (entry_count <= 1 && rows > 1) {
         char msg[sizeof(filter_text) + 64];
-        if (filter_text[0]) snprintf(msg, sizeof(msg), "「%s」に一致する項目はありません", filter_text);
-        else snprintf(msg, sizeof(msg), "（空のディレクトリ）");
+        if (filter_text[0]) snprintf(msg, sizeof(msg), T("「%s」に一致する項目はありません", "Nothing matches \"%s\""), filter_text);
+        else snprintf(msg, sizeof(msg), T("（空のディレクトリ）", "(empty folder)"));
         attron(A_DIM);
         mvaddstr_clip(LIST_TOP + 1, name_col, w - 2, msg);
         attroff(A_DIM);
@@ -1984,8 +2100,8 @@ static int menu_popup(const char *title, const char *pending, const MenuItem *it
 /* 選択中のファイルを外部ツールで開く（ディレクトリは対象外にできる） */
 static void open_with(const char *bin, bool files_only) {
     FileEntry *e = selected();
-    if (!e) { set_error("ファイルが選択されていません"); return; }
-    if (files_only && e->is_dir) { set_error("ディレクトリは開けません"); return; }
+    if (!e) { set_error(T("ファイルが選択されていません", "No file is selected")); return; }
+    if (files_only && e->is_dir) { set_error(T("ディレクトリは開けません", "Folders cannot be opened this way")); return; }
     /* ".." は操作の対象にしない（不変条件 8）。カーソルが ".." にあるとき（起動直後は必ずそう）は
        いまのフォルダを渡す。".." のまま渡すと gt が親フォルダ（リポジトリの外）で開こうとして失敗する */
     run_tool(bin, is_parent(e) ? "." : e->name);
@@ -2010,7 +2126,7 @@ static bool expand_placeholders(const char *input, const char *file, char *out, 
 
 /* シェルコマンドを実行する（%f は選択中のファイル名）。終わったら Enter 待ちしてから読み直す */
 static void run_shell(const char *input) {
-    if (input[0] == '\0') { set_error("コマンドを入力してください"); return; }
+    if (input[0] == '\0') { set_error(T("コマンドを入力してください", "Type a command")); return; }
     add_history(input);
     char cmd[MAX_CMD];
     if (strstr(input, "%f") != NULL && mark_count > 0) {
@@ -2020,15 +2136,17 @@ static void run_shell(const char *input) {
         for (int i = 0; i < mark_count; i++) {
             shell_escape(short_path(marks[i]), escaped, sizeof(escaped));
             int n = snprintf(files + used, sizeof(files) - used, "%s%s", i ? " " : "", escaped);
-            if (n < 0 || (size_t)n >= sizeof(files) - used) { set_error("コマンドが長すぎます"); return; }
+            if (n < 0 || (size_t)n >= sizeof(files) - used) { set_error(T("コマンドが長すぎます",
+                    "The command is too long")); return; }
             used += (size_t)n;
         }
-        if (!expand_placeholders(input, files, cmd, sizeof(cmd))) { set_error("コマンドが長すぎます"); return; }
+        if (!expand_placeholders(input, files, cmd, sizeof(cmd))) { set_error(T("コマンドが長すぎます",
+                "The command is too long")); return; }
     } else if (strstr(input, "%f") != NULL) {
         char escaped[ESCAPED_SIZE(MAX_FILENAME)];
         if (!selected_escaped(escaped, sizeof(escaped))) return;
         if (!expand_placeholders(input, escaped, cmd, sizeof(cmd))) {
-            set_error("コマンドが長すぎます");
+            set_error(T("コマンドが長すぎます", "The command is too long"));
             return;
         }
     } else {
@@ -2070,9 +2188,10 @@ static bool input_command(char *buf, int max_len) {
                 mvaddstr_clip(bottom - r, 2, w - 4, hits[top + r]);
                 attroff(A_REVERSE);
             }
-            draw_box(bottom - rows, 0, rows + 2, w, "履歴");
+            draw_box(bottom - rows, 0, rows + 2, w, T("履歴", "History"));
         }
-        draw_input("!", buf, n > 0 ? " ↑↓:履歴 Enter:実行 ESC:取消 " : " Enter:実行 ESC:取消 ");
+        draw_input("!", buf, n > 0 ? T(" ↑↓:履歴 Enter:実行 ESC:取消 ", " ↑↓:History Enter:Run ESC:Cancel ") : T(" Enter:実行 ESC:取消 ",
+                " Enter:Run ESC:Cancel "));
         show_screen();
 
         int ch = getch(), next = sel;
@@ -2111,12 +2230,12 @@ static void run_user_command(void) {
 /* 選択中の項目を new_name に変える（:rename 名前 と r の入力後の共通処理） */
 static void rename_to(const char *new_name) {
     FileEntry *e = selected();
-    if (!e || is_parent(e)) { set_error("名前を変更できません"); return; }
+    if (!e || is_parent(e)) { set_error(T("名前を変更できません", "This cannot be renamed")); return; }
     if (new_name[0] == '\0' || strcmp(new_name, e->name) == 0) return;
     char old_path[MAX_PATH];
     entry_path(e->name, old_path, sizeof(old_path));
     if (rename(e->name, new_name) != 0) {
-        set_error("名前の変更に失敗しました");
+        set_error(T("名前の変更に失敗しました", "Could not rename it"));
         reload_entries();
     } else {
         int m = mark_index(old_path); /* マークも新しい名前に付け替える */
@@ -2127,7 +2246,7 @@ static void rename_to(const char *new_name) {
 
 static void rename_selected(void) {
     FileEntry *e = selected();
-    if (!e || is_parent(e)) { set_error("名前を変更できません"); return; }
+    if (!e || is_parent(e)) { set_error(T("名前を変更できません", "This cannot be renamed")); return; }
     char new_name[MAX_FILENAME];
     if (!input_string("Rename to: ", new_name, sizeof(new_name), e->name)) return;
     rename_to(new_name);
@@ -2135,7 +2254,8 @@ static void rename_selected(void) {
 
 /* :mkdir / :touch。作ったものにカーソルを合わせる */
 static void create_entry(const char *name, bool is_dir) {
-    if (name[0] == '\0') { set_error(is_dir ? "使い方: :mkdir 名前" : "使い方: :touch 名前"); return; }
+    if (name[0] == '\0') { set_error(is_dir ? T("使い方: :mkdir 名前", "Usage: :mkdir NAME") : T("使い方: :touch 名前",
+            "Usage: :touch NAME")); return; }
     bool ok;
     if (is_dir) {
         ok = (mkdir(name, 0755) == 0);
@@ -2144,9 +2264,9 @@ static void create_entry(const char *name, bool is_dir) {
         ok = (fd >= 0 && futimens(fd, NULL) == 0);
         if (fd >= 0) close(fd);
     }
-    if (!ok) { set_error("作成できません: %s (%s)", name, strerror(errno)); return; }
+    if (!ok) { set_error(T("作成できません: %s (%s)", "Cannot create %s (%s)"), name, strerror(errno)); return; }
     reload_select(name);
-    set_status(is_dir ? "ディレクトリを作成: %s" : "ファイルを作成: %s", name);
+    set_status(is_dir ? T("ディレクトリを作成: %s", "Folder created: %s") : T("ファイルを作成: %s", "File created: %s"), name);
 }
 
 /* ---- ファイル操作（コピー・移動・削除）--------------------------------------
@@ -2184,7 +2304,7 @@ static void draw_progress(void) {
     draw_box(y, x, h, w, NULL);
 
     char line[MAX_LINE];
-    snprintf(line, sizeof(line), "%s中  %d/%d 件", prog.verb, prog.item, prog.items);
+    snprintf(line, sizeof(line), T("%s中  %d/%d 件", "%s  %d/%d"), prog.verb, prog.item, prog.items);
     attron(A_BOLD);
     mvaddstr_clip(y + 1, x + 2, inner, line);
     attroff(A_BOLD);
@@ -2213,12 +2333,13 @@ static void draw_progress(void) {
     format_size((off_t)prog.done_bytes, done, sizeof(done));
     format_size((off_t)prog.total_bytes, total, sizeof(total));
     if (prog.total_bytes > 0)
-        snprintf(line, sizeof(line), "%s / %s   %ld / %ld ファイル", done, total, prog.done_files, prog.total_files);
+        snprintf(line, sizeof(line), T("%s / %s   %ld / %ld ファイル",
+                "%s / %s   %ld / %ld files"), done, total, prog.done_files, prog.total_files);
     else
-        snprintf(line, sizeof(line), "%ld / %ld ファイル", prog.done_files, prog.total_files);
+        snprintf(line, sizeof(line), T("%ld / %ld ファイル", "%ld / %ld files"), prog.done_files, prog.total_files);
     mvaddstr_clip(y + 4, x + 2, inner, line);
     attron(A_DIM);
-    mvaddstr_clip(y + 5, x + w - 2 - str_cols("ESC:中止"), inner, "ESC:中止");
+    mvaddstr_clip(y + 5, x + w - 2 - str_cols(T("ESC:中止", "ESC:Stop")), inner, T("ESC:中止", "ESC:Stop"));
     attroff(A_DIM);
     show_screen();
 }
@@ -2385,7 +2506,7 @@ static void delete_selected(void) {
     }
     if (!ok_to_go) return;
 
-    progress_begin("削除", n);
+    progress_begin(T("削除", "Deleting"), n);
     for (int i = 0; i < n && !prog.cancelled; i++) scan_tree(paths[i]);
     int removed = 0;
     for (int i = 0; i < n && !prog.cancelled; i++) {
@@ -2395,9 +2516,9 @@ static void delete_selected(void) {
     prune_marks();
     sync_cwd();       /* マークの中に表示中のフォルダ（の親）があったかもしれない */
     reload_entries();
-    if (prog.cancelled) set_error("中止しました（%d 件は削除済み）", removed);
-    else if (removed < n || prog.errors) set_error("%d 件の削除に失敗しました", n - removed);
-    else if (n > 1) set_status("%d 件を削除しました", n);
+    if (prog.cancelled) set_error(T("中止しました（%d 件は削除済み）", "Stopped (%d already deleted)"), removed);
+    else if (removed < n || prog.errors) set_error(T("%d 件の削除に失敗しました", "%d could not be deleted"), n - removed);
+    else if (n > 1) set_status(T("%d 件を削除しました", "%d deleted"), n);
 }
 
 /* Space: 選択中の項目のマークを付け外しして1つ下へ（続けて押すと下へ伸ばしていける） */
@@ -2406,7 +2527,7 @@ static void toggle_mark(int count) {
         FileEntry *e = selected();
         if (!e) return;
         if (!is_parent(e) && !set_mark(e, !is_marked(e))) {
-            set_error("マークは %d 件までです", MAX_MARKS);
+            set_error(T("マークは %d 件までです", "Up to %d items can be marked"), MAX_MARKS);
             return;
         }
         if (current_selection + 1 < entry_count) jump_cursor(current_selection + 1);
@@ -2420,13 +2541,14 @@ static void mark_all(void) {
         if (!is_parent(&entries[i]) && !is_marked(&entries[i])) { all = false; break; }
     for (int i = 0; i < entry_count; i++) {
         if (is_parent(&entries[i])) continue;
-        if (!set_mark(&entries[i], !all)) { set_error("マークは %d 件までです", MAX_MARKS); return; }
+        if (!set_mark(&entries[i], !all)) { set_error(T("マークは %d 件までです",
+                "Up to %d items can be marked"), MAX_MARKS); return; }
     }
 }
 
 static void clear_marks(void) {
     mark_count = 0;
-    set_status("マークを解除しました");
+    set_status(T("マークを解除しました", "Marks cleared"));
 }
 
 /* c / x: 対象を覚える。マークは外す（貼り付け待ちはステータスラインに出る） */
@@ -2436,8 +2558,10 @@ static void clip_set(bool cut) {
     clip_count = n;
     clip_cut = cut;
     mark_count = 0;
-    if (n == 1) set_status("%s: %s（貼り付け先で p）", cut ? "切り取り" : "コピー", short_path(clip_paths[0]));
-    else        set_status("%d 件を%s（貼り付け先で p）", n, cut ? "切り取り" : "コピー");
+    if (n == 1) set_status(T("%s: %s（貼り付け先で p）", "%s: %s (go to a folder and press p)"), cut ? T("切り取り", "Cut") : T("コピー",
+            "Copy"), short_path(clip_paths[0]));
+    else        set_status(T("%d 件を%s（貼り付け先で p）", "%d to %s (go to a folder and press p)"), n, cut ? T("切り取り", "move") : T("コピー",
+            "copy"));
 }
 
 /* 同じフォルダにコピーするときの別名: main.c → main_copy.c → main_copy2.c ... */
@@ -2469,7 +2593,8 @@ static void describe_for_conflict(const char *label, const char *path, char *out
    先に、同じ名前があるものを1件ずつ「上書き / 飛ばす / 残りも全部上書き / 残りは全部飛ばす / 中止」で聞き、
    答え終わってから進み具合を出しながら処理する（ESC で中止。途中のものは消して元は残す） */
 static void paste_clipboard(void) {
-    if (clip_count == 0) { set_error("貼り付けるものがありません（c でコピー、x で切り取り）"); return; }
+    if (clip_count == 0) { set_error(T("貼り付けるものがありません（c でコピー、x で切り取り）",
+            "Nothing to paste (c copies, x cuts)")); return; }
     enum { DO_SKIP, DO_PUT, DO_OVERWRITE };
     static int action[MAX_MARKS];
     static char dst[MAX_MARKS][MAX_FILENAME * 2];
@@ -2495,14 +2620,15 @@ static void paste_clipboard(void) {
         if (!ans) {
             char msg[MAX_FILENAME * 2 + 64], here_s[64], new_s[64];
             snprintf(msg, sizeof(msg), "\"%s\" already exists (%d/%d)", dst[i], asked, conflicts);
-            describe_for_conflict("ここにあるもの", dst[i], here_s, sizeof(here_s));
-            describe_for_conflict("貼り付けるもの", clip_paths[i], new_s, sizeof(new_s));
-            const char *info[] = {here_s, new_s, "A: 残りも全部上書き   N: 残りは全部飛ばす", NULL};
+            describe_for_conflict(T("ここにあるもの", "Already here"), dst[i], here_s, sizeof(here_s));
+            describe_for_conflict(T("貼り付けるもの", "To be pasted"), clip_paths[i], new_s, sizeof(new_s));
+            const char *info[] = {here_s, new_s, T("A: 残りも全部上書き   N: 残りは全部飛ばす",
+                    "A: overwrite all the rest   N: skip all the rest"), NULL};
             static const char *const labels[] = {"[O]verwrite", "[S]kip", "[A]ll", "[N]one", "[C]ancel"};
             static const int keys[] = {'o', 's', 'a', 'n', 'c'};
             ans = choose(draw_ui, msg, conflicts > 1 ? info : (const char *const[]){here_s, new_s, NULL},
                          labels, keys, conflicts > 1 ? 5 : 3, 's', 'c');
-            if (ans == 'c') { set_status("貼り付けを取り消しました"); return; } /* 何もしない */
+            if (ans == 'c') { set_status(T("貼り付けを取り消しました", "Paste cancelled")); return; } /* 何もしない */
             if (ans == 'a' || ans == 'n') all = ans;
         }
         if (ans == 's' || ans == 'n') action[i] = DO_SKIP;
@@ -2511,7 +2637,7 @@ static void paste_clipboard(void) {
     /* 量を数える（同じディスク内の移動は名前の付け替えだけなので数えない） */
     struct stat here_st;
     stat(".", &here_st);
-    progress_begin(clip_cut ? "移動" : "コピー", clip_count);
+    progress_begin(clip_cut ? T("移動", "Moving") : T("コピー", "Copying"), clip_count);
     for (int i = 0; i < clip_count && !prog.cancelled; i++) {
         if (action[i] == DO_SKIP) continue;
         if (clip_cut && lstat(clip_paths[i], &st) == 0 && st.st_dev == here_st.st_dev) continue;
@@ -2561,20 +2687,21 @@ static void paste_clipboard(void) {
             if (!moved[i]) { if (k != i) memcpy(clip_paths[k], clip_paths[i], MAX_PATH); k++; }
         clip_count = k;
     }
-    const char *verb = clip_cut ? "移動" : "コピー";
+    const char *verb = clip_cut ? T("移動", "moved") : T("コピー", "copied");
     prune_marks();
     reload_select(first);
-    if (prog.cancelled) set_error("中止しました（%d 件は%s済み）", done, verb);
-    else if (failed) set_error("%d 件を%sしました（%d 件は失敗、%d 件は飛ばしました）", done, verb, failed, skipped);
-    else if (skipped && !done) set_status("何も%sしませんでした（%d 件は飛ばしました）", verb, skipped);
-    else if (skipped) set_status("%d 件を%sしました（%d 件は飛ばしました）", done, verb, skipped);
-    else set_status("%d 件を%sしました", done, verb);
+    if (prog.cancelled) set_error(T("中止しました（%d 件は%s済み）", "Stopped (%d already %s)"), done, verb);
+    else if (failed) set_error(T("%d 件を%sしました（%d 件は失敗、%d 件は飛ばしました）",
+            "%d %s (%d failed, %d skipped)"), done, verb, failed, skipped);
+    else if (skipped && !done) set_status(T("何も%sしませんでした（%d 件は飛ばしました）", "Nothing %s (%d skipped)"), verb, skipped);
+    else if (skipped) set_status(T("%d 件を%sしました（%d 件は飛ばしました）", "%d %s (%d skipped)"), done, verb, skipped);
+    else set_status(T("%d 件を%sしました", "%d %s"), done, verb);
 }
 
 /* 現在のディレクトリを name で登録する（:bookmark 名前 と B の入力後の共通処理） */
 static void add_bookmark_as(const char *given) {
     if (bookmark_count >= MAX_BOOKMARKS) {
-        set_error("ブックマークが上限 (%d件) です", MAX_BOOKMARKS);
+        set_error(T("ブックマークが上限 (%d件) です", "Up to %d bookmarks can be kept"), MAX_BOOKMARKS);
         return;
     }
     char name[MAX_FILENAME];
@@ -2586,16 +2713,16 @@ static void add_bookmark_as(const char *given) {
     snprintf(bookmarks[bookmark_count].name, MAX_FILENAME, "%s", name);
     snprintf(bookmarks[bookmark_count].path, MAX_PATH, "%s", current_path);
     bookmark_count++;
-    if (save_bookmarks()) set_status("ブックマークに追加: %s", name);
+    if (save_bookmarks()) set_status(T("ブックマークに追加: %s", "Bookmark added: %s"), name);
     else {
         bookmark_count--; /* 保存できないなら追加しなかったことにする */
-        set_error("ブックマークを保存できません");
+        set_error(T("ブックマークを保存できません", "Cannot save the bookmarks"));
     }
 }
 
 static void add_bookmark(void) {
     if (bookmark_count >= MAX_BOOKMARKS) {
-        set_error("ブックマークが上限 (%d件) です", MAX_BOOKMARKS);
+        set_error(T("ブックマークが上限 (%d件) です", "Up to %d bookmarks can be kept"), MAX_BOOKMARKS);
         return;
     }
     char dir_copy[MAX_PATH], name[MAX_FILENAME];
@@ -2629,12 +2756,12 @@ static void adjust_auto_interval(long cost_ms) {
 static void go_home(void) {
     const char *home = getenv("HOME");
     if (home) change_dir(home);
-    else set_error("HOME が設定されていません");
+    else set_error(T("HOME が設定されていません", "HOME is not set"));
 }
 
 /* 手動の再読み込み（Ctrl-R / R / F5）。場所が変わっていればそのメッセージを優先する */
 static void reload_command(void) {
-    if (!sync_cwd()) set_status("再読み込みしました");
+    if (!sync_cwd()) set_status(T("再読み込みしました", "Reloaded"));
     reload_entries();
 }
 
@@ -2656,9 +2783,9 @@ static void toggle_auto_reload(void) {
     auto_interval_ms = AUTO_RELOAD_MS;
     if (auto_reload) {
         reload_entries(); /* 直前の変更を取り込み、mtime の基準を作り直す */
-        set_status("自動再読み込み: ON（%d秒ごと）", AUTO_RELOAD_MS / 1000);
+        set_status(T("自動再読み込み: ON（%d秒ごと）", "Auto reload: on (every %d s)"), AUTO_RELOAD_MS / 1000);
     } else {
-        set_status("自動再読み込み: OFF");
+        set_status(T("自動再読み込み: OFF", "Auto reload: off"));
     }
 }
 
@@ -2666,7 +2793,7 @@ static void toggle_auto_reload(void) {
 static void toggle_hidden(void) {
     show_hidden = !show_hidden;
     reload_entries();
-    set_status(show_hidden ? "隠しファイル: 表示" : "隠しファイル: 非表示");
+    set_status(show_hidden ? T("隠しファイル: 表示", "Hidden files: shown") : T("隠しファイル: 非表示", "Hidden files: not shown"));
 }
 
 /* 選択中の項目の絶対パスをクリップボードへ送る（y）。端末の OSC 52 を使うので、
@@ -2678,7 +2805,7 @@ static void yank_path(void) {
     /* 1件なら実体のパス（リンク・.. を解決）。マークした複数は1行に1つ */
     size_t cap = (size_t)n * MAX_PATH + 1, used = 0;
     char *text = malloc(cap), *b64 = malloc(cap / 3 * 4 + 8);
-    if (!text || !b64) { free(text); free(b64); set_error("メモリが足りません"); return; }
+    if (!text || !b64) { free(text); free(b64); set_error(T("メモリが足りません", "Out of memory")); return; }
     if (n == 1 && realpath(paths[0], text)) used = strlen(text);
     else
         for (int i = 0; i < n; i++)
@@ -2697,8 +2824,10 @@ static void yank_path(void) {
     b64[o] = '\0';
     printf("\033]52;c;%s\a", b64); /* ncurses を通さず端末へ直接送る（画面には何も出ない） */
     fflush(stdout);
-    if (n == 1) set_status("パスをコピー: %s（端末が OSC 52 に対応していれば）", text);
-    else set_status("%d 件のパスをコピーしました（端末が OSC 52 に対応していれば）", n);
+    if (n == 1) set_status(T("パスをコピー: %s（端末が OSC 52 に対応していれば）",
+            "Path copied: %s (if the terminal supports OSC 52)"), text);
+    else set_status(T("%d 件のパスをコピーしました（端末が OSC 52 に対応していれば）",
+            "%d paths copied (if the terminal supports OSC 52)"), n);
     free(text);
     free(b64);
 }
@@ -2708,16 +2837,18 @@ static void toggle_preview(void) {
     show_preview = !show_preview;
     clamp_view();
     if (show_preview && COLS < PREVIEW_MIN_COLS)
-        set_status("プレビュー: ON（端末の幅が %d 桁以上のときに出ます）", PREVIEW_MIN_COLS);
+        set_status(T("プレビュー: ON（端末の幅が %d 桁以上のときに出ます）",
+                "Preview: on (shown when the terminal has %d or more columns)"), PREVIEW_MIN_COLS);
     else
-        set_status(show_preview ? "プレビュー: 表示" : "プレビュー: 非表示");
+        set_status(show_preview ? T("プレビュー: 表示", "Preview: on") : T("プレビュー: 非表示", "Preview: off"));
 }
 
 /* マウス操作の有効/無効を切り替える */
 static void toggle_mouse(void) {
     set_mouse(!mouse_enabled);
-    set_status(mouse_enabled ? "マウス操作: 有効"
-                             : "マウス操作: 無効（端末の範囲選択・コピーが使えます）");
+    set_status(mouse_enabled ? T("マウス操作: 有効", "Mouse: on")
+                             : T("マウス操作: 無効（端末の範囲選択・コピーが使えます）",
+                                     "Mouse: off (the terminal can select and copy text)"));
 }
 
 /* 一覧画面のマウス操作: クリックで選択、ダブルクリックで開く、
@@ -2823,11 +2954,12 @@ static void search_mode(void) {
 
 /* g（Goto メニュー） */
 static void goto_menu(void) {
-    static const MenuItem items[] = {
-        {'g', "先頭へ"},        {'e', "末尾へ"},
-        {'t', "画面の上端へ"},  {'c', "画面の中央へ"}, {'b', "画面の下端へ"},
-        {'h', "ホーム (~) へ"}, {'/', "ルート (/) へ"},
-        {'r', "gt で開く"},
+    const MenuItem items[] = {
+        {'g', T("先頭へ", "Top")},        {'e', T("末尾へ", "Bottom")},
+        {'t', T("画面の上端へ", "Top of the screen")},  {'c', T("画面の中央へ", "Middle of the screen")}, {'b', T("画面の下端へ",
+                "Bottom of the screen")},
+        {'h', T("ホーム (~) へ", "Home (~)")}, {'/', T("ルート (/) へ", "Root (/)")},
+        {'r', T("gt で開く", "Open with gt")},
     };
     int rows = visible_rows(), shown = entry_count - scroll_offset;
     if (shown > rows) shown = rows;
@@ -2893,7 +3025,7 @@ static void execute_command(char *line) {
         if (is_cmd(arg, "name|n")) set_sort(SORT_NAME);
         else if (is_cmd(arg, "size|s")) set_sort(SORT_SIZE);
         else if (is_cmd(arg, "time|t|mtime")) set_sort(SORT_TIME);
-        else set_error("使い方: :sort name|size|time");
+        else set_error(T("使い方: :sort name|size|time", "Usage: :sort name|size|time"));
     } else if (is_cmd(cmd, "bookmark|bm")) {
         if (arg[0]) add_bookmark_as(arg); else add_bookmark();
     } else if (is_cmd(cmd, "bookmarks|bms")) {
@@ -2919,7 +3051,7 @@ static void execute_command(char *line) {
     } else if (is_cmd(cmd, "help|h")) {
         show_help();
     } else {
-        set_error("不明なコマンド: %s（:help で一覧）", cmd);
+        set_error(T("不明なコマンド: %s（:help で一覧）", "Unknown command: %s (:help lists them)"), cmd);
     }
 }
 
@@ -2970,13 +3102,13 @@ static void init_start_dir(int argc, char *argv[]) {
     }
     char saved[MAX_PATH];
     if (load_last_dir(saved, sizeof(saved)) && set_current_dir(saved))
-        set_status("前回のフォルダから再開: %s", current_path);
+        set_status(T("前回のフォルダから再開: %s", "Back in the last folder: %s"), current_path);
     else
-        set_error("前回のフォルダを復元できませんでした");
+        set_error(T("前回のフォルダを復元できませんでした", "Could not go back to the last folder"));
 }
 
 int main(int argc, char *argv[]) {
-    setlocale(LC_ALL, "");
+    init_language();
     set_escdelay(25);
     initscr();
     noecho();
